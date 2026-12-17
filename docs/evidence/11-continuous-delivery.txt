@@ -1,0 +1,31 @@
+# Continuous delivery: merge to main in utila-grpc-app -> dev, with no manual step
+# 2026-12-17T10:24:25Z
+
+## App repo CI run for a894a51 (all checks, then deploy-dev)
+completed	success	ci: keep the OIDC subject as the main branch for Workload Identity Fe…	ci	main	push	50029486466	1m31s	2026-12-17T10:20:15Z
+
+## Commit the CI made in this repo
+5d0d632 greeter-ci[bot]: dev: deploy greeter a894a51
+From https://github.com/liranZiv27/utila-grpc-app/commit/a894a515b3a430f350a2d2bdc6ca353d0ed8a621 (run 50029486466).
+
+## Image pushed by CI (keyless, Workload Identity Federation)
+TAG      DIGEST
+6063fef  sha256:c6235350c86d9cea9e70660aa1998318d2eb348bb1e0f9f1bc11471e3049007c
+6bca228  sha256:0465ec4994e35b6644d16211d8c4f13afa8c0482e83eacdc667e749a2cc3c41f
+a894a51  sha256:ff9941bd69a4d1e8bafaf83beca5db19f39329fbc08307481c472bc32f8ac2c9
+
+## dev after Argo CD synced the commit
+NAME             IMAGE                                                                        READY
+greeter-client   us-central1-docker.pkg.dev/imposing-woods-196210/grpc-mesh/greeter:a894a51   1
+greeter-server   us-central1-docker.pkg.dev/imposing-woods-196210/grpc-mesh/greeter:a894a51   5
+
+## Client errors in dev during and after the rollout (last 10 min)
+0
+
+## prod: unchanged until the promotion PR is merged
+NAME             IMAGE                                                                        READY
+greeter-client   us-central1-docker.pkg.dev/imposing-woods-196210/grpc-mesh/greeter:6bca228   1
+greeter-server   us-central1-docker.pkg.dev/imposing-woods-196210/grpc-mesh/greeter:6bca228   3
+
+## Promotion PR opened from the promote-to-prod workflow's branch
+https://github.com/liranZiv27/utila-gitops/pull/1  Promote greeter to prod: a894a51  [OPEN]
