@@ -52,3 +52,41 @@ resource "google_compute_router_nat" "nat" {
     filter = "ERRORS_ONLY"
   }
 }
+
+# Explicit firewall posture for the VPC. GKE adds its own allow rules
+# (priority 1000) for control plane and intra-cluster traffic; everything else
+# inbound is denied by the lowest-priority rule below.
+resource "google_compute_firewall" "allow_health_checks" {
+  name        = "${var.network_name}-allow-google-health-checks"
+  network     = google_compute_network.mesh.id
+  description = "Google Cloud health checkers to the gRPC and admin ports (NEG backends of the mesh)."
+  direction   = "INGRESS"
+  priority    = 1000
+
+  source_ranges = ["35.191.0.0/16", "130.211.0.0/22"]
+  allow {
+    protocol = "tcp"
+    ports    = ["50051", "8080"]
+  }
+
+  log_config {
+    metadata = "INCLUDE_ALL_METADATA"
+  }
+}
+
+resource "google_compute_firewall" "deny_all_ingress" {
+  name        = "${var.network_name}-deny-all-ingress"
+  network     = google_compute_network.mesh.id
+  description = "Default deny for anything not explicitly allowed."
+  direction   = "INGRESS"
+  priority    = 65534
+
+  source_ranges = ["0.0.0.0/0"]
+  deny {
+    protocol = "all"
+  }
+
+  log_config {
+    metadata = "INCLUDE_ALL_METADATA"
+  }
+}
