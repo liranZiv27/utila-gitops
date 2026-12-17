@@ -11,5 +11,5 @@ resources:
 # The app repo's build bumps this tag (image built by Cloud Build).
 images:
   - name: greeter
-    newName: us-central1-docker.pkg.dev/PROJECT_ID/grpc-mesh/greeter
+    newName: us-central1-docker.pkg.dev/imposing-woods-196210/grpc-mesh/greeter
     newTag: latest

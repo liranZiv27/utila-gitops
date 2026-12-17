@@ -9,7 +9,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: GITOPS_REPO_URL
+    repoURL: https://github.com/liranZiv27/utila-gitops.git
     targetRevision: main
     path: k8s/greeter
   destination:
