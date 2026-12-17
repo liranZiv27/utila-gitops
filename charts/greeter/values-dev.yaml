@@ -2,7 +2,6 @@
 # Continuous deployment: the app repo's CI rewrites image.tag on every merge
 # to main, and Argo CD auto-syncs it.
 image:
-  tag: "6bca228"
-
+  tag: "a894a51"
 server:
   replicas: 5
