@@ -2,7 +2,7 @@
 # app repo bumps image.tag; Argo CD rolls the change out.
 image:
   repository: us-central1-docker.pkg.dev/imposing-woods-196210/grpc-mesh/greeter
-  tag: "6063fef"
+  tag: 6bca228
   pullPolicy: IfNotPresent
 
 # Cloud Service Mesh xDS bootstrap (written by an init container per pod).
