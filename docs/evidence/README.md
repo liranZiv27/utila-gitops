@@ -10,7 +10,8 @@ Captured from the live environment (project `imposing-woods-196210`, cluster `gr
 | 4 | [`07-admin-services.txt`](07-admin-services.txt) | Services on the plaintext admin port (CSDS, channelz, health, reflection). |
 | 5 | [`08-scale-out.txt`](08-scale-out.txt) | Servers scaled 3 → 5 **through a Git commit**. Within ~90s the same client channel (no restart) splits calls **10 / 10 / 10 / 10 / 10** across all five pods, with **0 errors**. This is the scale-out case that breaks with DNS + kube-proxy (write-up, issue 2). |
 | 6 | [`09-graceful-drain.txt`](09-graceful-drain.txt) | A server pod deleted mid-traffic: the client keeps going with **0 errors**, and the replacement pod gets traffic as soon as it is Ready. |
-| 7 | `screenshots/` | Argo CD UI and GCP console (Cloud Service Mesh, GKE workloads). |
+| 7 | [`10-gcp-resources.txt`](10-gcp-resources.txt) | What the mesh built in GCP from the HTTPRoute: the CSM `Mesh` and route, an `INTERNAL_SELF_MANAGED` backend service on the GKE NEG (5 endpoints), the fleet membership, cluster settings (Dataplane V2, private nodes, authorized networks, Workload Identity), both image tags, and the namespace-scoped `trafficdirector.client` binding. |
+| 8 | `screenshots/` | Argo CD UI and GCP console (Cloud Service Mesh, GKE workloads). |
 
 ## Notes
 

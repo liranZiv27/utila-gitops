@@ -1,0 +1,49 @@
+# GCP resources behind the mesh (2026-12-17T09:45:40Z)
+
+$ gcloud container clusters describe grpc-mesh --zone us-central1-a --project imposing-woods-196210 --format=yaml(name,currentMasterVersion,releaseChannel,networkConfig.datapathProvider,workloadIdentityConfig,gatewayApiConfig,privateClusterConfig.enablePrivateNodes,masterAuthorizedNetworksConfig.enabled,fleet)
+currentMasterVersion: 1.36.6-gke.1146000
+fleet:
+  membership: //gkehub.googleapis.com/projects/imposing-woods-196210/locations/us-central1/memberships/grpc-mesh
+  project: imposing-woods-196210
+masterAuthorizedNetworksConfig:
+  enabled: true
+name: grpc-mesh
+networkConfig:
+  datapathProvider: ADVANCED_DATAPATH
+privateClusterConfig:
+  enablePrivateNodes: true
+releaseChannel:
+  channel: REGULAR
+workloadIdentityConfig:
+  workloadPool: imposing-woods-196210.svc.id.goog
+
+$ gcloud container fleet memberships list --project imposing-woods-196210
+NAME       UNIQUE_ID                             LOCATION
+grpc-mesh  de196edb-a2b9-41a1-b48c-c3c157ee1847  us-central1
+
+$ gcloud network-services meshes list --location global --project imposing-woods-196210
+NAME
+gsmmesh-ii87-grpc-mesh-us-central1-a-ii87tz3bv5p0
+
+$ gcloud network-services http-routes list --location global --project imposing-woods-196210
+NAME
+gsmmesh-ii87-mes-gsmmesh-ii87-grpc-mesh-us-central-r7nnq2sv8omx
+
+$ gcloud compute backend-services list --project imposing-woods-196210 --format=table(name,protocol,loadBalancingScheme,backends[0].group.basename())
+NAME                                                             PROTOCOL  LOAD_BALANCING_SCHEME  GROUP
+gsmmesh-ii87-grpc-me-hellowor-500-grpc-m-us-centra-8jjzz791ocs4  HTTP      INTERNAL_SELF_MANAGED  k8s1-39429b8b-grpc-mesh-helloworld-50051-39be0eb9
+
+$ gcloud compute network-endpoint-groups list --project imposing-woods-196210
+NAME                                               LOCATION       ENDPOINT_TYPE   SIZE
+k8s1-39429b8b-grpc-mesh-helloworld-50051-39be0eb9  us-central1-a  GCE_VM_IP_PORT  5
+
+$ gcloud artifacts docker images list us-central1-docker.pkg.dev/imposing-woods-196210/grpc-mesh --include-tags --format=table(package.basename(),tags,createTime)
+Listing items under project imposing-woods-196210, location us-central1, repository grpc-mesh.
+
+IMAGE    TAGS     CREATE_TIME
+greeter  6bca228  2026-12-17T11:33:09
+greeter  6063fef  2026-12-17T11:13:08
+
+$ gcloud projects get-iam-policy imposing-woods-196210 --flatten=bindings[].members --filter=bindings.role:roles/trafficdirector.client --format=table(bindings.role,bindings.members)
+ROLE                          MEMBERS
+roles/trafficdirector.client  principalSet://iam.googleapis.com/projects/702504216265/locations/global/workloadIdentityPools/imposing-woods-196210.svc.id.goog/namespace/grpc-mesh
