@@ -12,7 +12,7 @@ Captured from the live environment (project `imposing-woods-196210`, cluster `gr
 | 6 | [`09-graceful-drain.txt`](09-graceful-drain.txt) | A server pod deleted mid-traffic: the client keeps going with **0 errors**, and the replacement pod gets traffic as soon as it is Ready. |
 | 7 | [`10-gcp-resources.txt`](10-gcp-resources.txt) | What the mesh built in GCP from the HTTPRoute: the CSM `Mesh` and route, an `INTERNAL_SELF_MANAGED` backend service on the GKE NEG (5 endpoints), the fleet membership, cluster settings (Dataplane V2, private nodes, authorized networks, Workload Identity), both image tags, and the namespace-scoped `trafficdirector.client` binding. |
 | 8 | [`screenshots/`](screenshots) | Argo CD and GCP console (GKE, Cloud Service Mesh, Artifact Registry), below. |
-| 9 | [`11-continuous-delivery.txt`](11-continuous-delivery.txt) | A merge to `main` in the app repo deployed itself to dev: CI pushed `a894a51` keylessly, committed the tag here, and Argo CD rolled 5 servers with 0 client errors. Prod stayed on `6bca228` until its promotion PR. |
+| 9 | [`11-continuous-delivery.txt`](11-continuous-delivery.txt) | A merge to `main` in the app repo deployed itself to dev: CI pushed `a894a51` keylessly, committed the tag here, and Argo CD rolled 5 servers with 0 client errors. Prod stayed on `6bca228` until its promotion PR ([PR 1](https://github.com/liranZiv27/utila-gitops/pull/1)) was merged, then rolled to the same image with 0 client errors. |
 
 ## Screenshots
 

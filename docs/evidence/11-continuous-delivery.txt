@@ -29,3 +29,21 @@ greeter-server   us-central1-docker.pkg.dev/imposing-woods-196210/grpc-mesh/gree
 
 ## Promotion PR opened from the promote-to-prod workflow's branch
 https://github.com/liranZiv27/utila-gitops/pull/1  Promote greeter to prod: a894a51  [OPEN]
+
+## After merging the promotion PR (manual gate): 2026-12-17T10:27:21Z
+1e2ac2e Liran Ziv: Merge pull request #1 from liranZiv27/promote/prod-a894a51
+
+NAME           SYNC STATUS   HEALTH STATUS
+greeter        Synced        Healthy
+greeter-prod   Synced        Healthy
+root           Synced        Healthy
+
+NAME             IMAGE                                                                        READY
+greeter-client   us-central1-docker.pkg.dev/imposing-woods-196210/grpc-mesh/greeter:a894a51   1
+greeter-server   us-central1-docker.pkg.dev/imposing-woods-196210/grpc-mesh/greeter:a894a51   3
+
+Client errors in prod during and after the rollout (last 10 min): 0
+Prod and dev run the same digest (built once, promoted):
+Listing items under project imposing-woods-196210, location us-central1, repository grpc-mesh.
+
+a894a51	sha256:ff9941bd69a4d1e8bafaf83beca5db19f39329fbc08307481c472bc32f8ac2c9
