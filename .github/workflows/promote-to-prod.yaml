@@ -1,0 +1,69 @@
+name: promote-to-prod
+# Manual promotion: copies the image tag running in dev (or a tag you give)
+# into values-prod.yaml on a branch and opens a pull request. Merging the PR,
+# after review, is the production gate; Argo CD then deploys exactly that tag.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Image tag (commit SHA) to promote. Empty = the tag currently in dev.
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: promote-to-prod
+
+jobs:
+  open-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Resolve tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          dev_tag=$(yq '.image.tag' charts/greeter/values-dev.yaml)
+          prod_tag=$(yq '.image.tag' charts/greeter/values-prod.yaml)
+          tag=${INPUT_TAG:-$dev_tag}
+          if [[ ! "$tag" =~ ^[0-9a-f]{7,40}$ ]]; then
+            echo "::error::'$tag' is not a commit SHA"; exit 1
+          fi
+          if [[ "$tag" == "$prod_tag" ]]; then
+            echo "::notice::prod already runs $tag; nothing to promote"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          { echo "tag=$tag"; echo "from=$prod_tag"; echo "skip=false"; } >> "$GITHUB_OUTPUT"
+      - name: Open promotion PR
+        if: steps.tag.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          FROM: ${{ steps.tag.outputs.from }}
+        run: |
+          branch="promote/prod-${TAG}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          yq -i ".image.tag = \"${TAG}\"" charts/greeter/values-prod.yaml
+          git commit -am "prod: promote greeter ${FROM} -> ${TAG}"
+          git push -u origin "$branch"
+          cat > /tmp/pr-body.md <<BODY
+          Promotes the greeter image in **prod** from \`${FROM}\` to \`${TAG}\`.
+
+          - Changes: https://github.com/liranZiv27/utila-grpc-app/compare/${FROM}...${TAG}
+          - This tag has been running in dev since its merge; check the dev client logs (\`make verify\`) before approving.
+
+          Merging this PR deploys to prod (Argo CD app \`greeter-prod\`). Roll back by reverting it.
+          BODY
+          # Opening the PR needs the repo setting "Allow GitHub Actions to create
+          # pull requests". Without it, the run links to a pre-filled PR instead.
+          if ! gh pr create --base main --head "$branch" \
+                 --title "Promote greeter to prod: ${TAG}" --body-file /tmp/pr-body.md; then
+            url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/main...${branch}?expand=1"
+            echo "::notice::Open the promotion PR: ${url}"
+            echo "### Open the promotion PR: ${url}" >> "$GITHUB_STEP_SUMMARY"
+          fi

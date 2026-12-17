@@ -1,0 +1,33 @@
+# prod environment. Same chart, its own namespace and values. The image tag in
+# values-prod.yaml only changes through a reviewed promotion pull request, so
+# merging that PR is the manual gate; Argo CD then applies exactly what was
+# approved. (A real setup would point this at a separate prod cluster.)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: greeter-prod
+  namespace: argocd
+  labels:
+    environment: prod
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: grpc-mesh
+  source:
+    repoURL: https://github.com/liranZiv27/utila-gitops.git
+    targetRevision: main
+    path: charts/greeter
+    helm:
+      releaseName: greeter
+      valueFiles:
+        - values.yaml
+        - values-prod.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: grpc-mesh-prod
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

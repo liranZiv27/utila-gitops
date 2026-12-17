@@ -1,8 +1,10 @@
-# Image built by Cloud Build from utila-grpc-app. scripts/release.sh in the
-# app repo bumps image.tag; Argo CD rolls the change out.
+# Defaults shared by every environment. Per-environment overrides, including
+# the image tag, live in values-<env>.yaml:
+#   values-dev.yaml   bumped automatically by the app repo's CI on merge to main
+#   values-prod.yaml  bumped only by a reviewed "promote" pull request
 image:
   repository: us-central1-docker.pkg.dev/imposing-woods-196210/grpc-mesh/greeter
-  tag: 6bca228
+  tag: "" # set per environment in values-<env>.yaml; must be an immutable commit SHA
   pullPolicy: IfNotPresent
 
 # Cloud Service Mesh xDS bootstrap (written by an init container per pod).
@@ -21,7 +23,7 @@ service:
   port: 50051
 
 server:
-  replicas: 5
+  replicas: 3
   adminPort: 8080
   # Keep serving this long after SIGTERM while the mesh removes the endpoint,
   # then give in-flight RPCs up to stopTimeout. terminationGracePeriodSeconds

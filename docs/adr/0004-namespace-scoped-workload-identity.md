@@ -10,5 +10,5 @@ Grant the role to the `principalSet://…/namespace/grpc-mesh` principal (Worklo
 
 ## Consequences
 * Least privilege: only workloads in the app namespace can read mesh config.
-* Adding a namespace to the mesh is a one-line change to `app_namespace`, or a list.
+* Adding a namespace to the mesh is a one-line change to the `app_namespaces` list (dev and prod are both in it).
 * IAM changes can take a few minutes to propagate on first apply, which the server's startup probe allows for.

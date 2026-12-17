@@ -22,3 +22,13 @@ output "fleet_membership" {
   description = "Fleet membership of the cluster."
   value       = google_container_cluster.mesh.fleet[0].membership
 }
+
+output "ci_workload_identity_provider" {
+  description = "Value for the GCP_WIF_PROVIDER variable in the app repo's GitHub Actions."
+  value       = google_iam_workload_identity_pool_provider.github.name
+}
+
+output "ci_service_account" {
+  description = "Value for the GCP_CI_SERVICE_ACCOUNT variable in the app repo's GitHub Actions."
+  value       = google_service_account.ci_publisher.email
+}

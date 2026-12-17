@@ -47,10 +47,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-      - run: helm lint charts/greeter
-      - name: kubeconform (rendered chart + Argo CD apps)
+      - name: helm lint + kubeconform, per environment
         run: |
           curl -sSL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
           SCHEMAS=(-schema-location default -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json')
-          helm template greeter charts/greeter -n grpc-mesh | ./kubeconform -strict -summary "${SCHEMAS[@]}"
+          for env in dev prod; do
+            helm lint charts/greeter -f "charts/greeter/values-${env}.yaml"
+            helm template greeter charts/greeter -n "grpc-mesh-${env}" -f "charts/greeter/values-${env}.yaml" \
+              | ./kubeconform -strict -summary "${SCHEMAS[@]}"
+          done
           ./kubeconform -strict -summary "${SCHEMAS[@]}" argocd/apps

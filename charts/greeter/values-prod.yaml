@@ -1,0 +1,8 @@
+# prod: namespace grpc-mesh-prod, Argo CD app "greeter-prod".
+# Manual promotion: image.tag changes only through a pull request opened by the
+# "promote-to-prod" workflow (or by hand) and merged after review.
+image:
+  tag: "6bca228"
+
+server:
+  replicas: 3

@@ -62,10 +62,22 @@ variable "deletion_protection" {
   default     = true
 }
 
-variable "app_namespace" {
-  description = "Kubernetes namespace of the gRPC workloads; its service accounts get roles/trafficdirector.client."
+variable "app_namespaces" {
+  description = "Namespaces of the gRPC workloads (one per environment); their service accounts get roles/trafficdirector.client."
+  type        = list(string)
+  default     = ["grpc-mesh", "grpc-mesh-prod"]
+}
+
+variable "github_owner" {
+  description = "GitHub owner of the app repository."
   type        = string
-  default     = "grpc-mesh"
+  default     = "liranZiv27"
+}
+
+variable "github_app_repo_name" {
+  description = "App repository whose main-branch CI may push images, via Workload Identity Federation."
+  type        = string
+  default     = "utila-grpc-app"
 }
 
 variable "gitops_repo_url" {

@@ -1,10 +1,13 @@
-# Child Application managed by the root app (see terraform/argocd.tf).
-# Renders the Helm chart in charts/greeter straight from Git.
+# dev environment. Child Application managed by the root app
+# (terraform/argocd.tf). Tracks main and auto-syncs, so every merge to the app
+# repo's main branch is deployed within minutes.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
   name: greeter
   namespace: argocd
+  labels:
+    environment: dev
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
@@ -17,6 +20,7 @@ spec:
       releaseName: greeter
       valueFiles:
         - values.yaml
+        - values-dev.yaml
   destination:
     server: https://kubernetes.default.svc
     namespace: grpc-mesh

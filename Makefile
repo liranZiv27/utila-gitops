@@ -14,9 +14,11 @@ lint: ## fmt/validate/tflint, checkov, trivy, helm lint, kubeconform (what CI ru
 	$(TF) fmt -check -recursive && $(TF) validate && (cd terraform && tflint)
 	checkov -d terraform --framework terraform --quiet --compact
 	trivy config --severity HIGH,CRITICAL --exit-code 1 --quiet .
-	helm lint charts/greeter
-	helm template greeter charts/greeter -n $(NS) | kubeconform -strict -summary -schema-location default \
-	  -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+	for env in dev prod; do \
+	  helm lint charts/greeter -f charts/greeter/values-$$env.yaml && \
+	  helm template greeter charts/greeter -n grpc-mesh-$$env -f charts/greeter/values-$$env.yaml | kubeconform -strict -summary \
+	    -schema-location default -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' || exit 1; \
+	done
 
 plan: ## terraform plan
 	$(TF) init -input=false && $(TF) plan -out=tfplan
@@ -27,8 +29,11 @@ apply: ## terraform apply the saved plan
 credentials: ## Point kubectl at the cluster
 	$$($(TF) output -raw get_credentials)
 
-release: ## Build the image on Cloud Build and bump the chart's image.tag (APP_REPO=...)
+release: ## Break-glass: build on Cloud Build and deploy to dev (CI does this on merge) (APP_REPO=...)
 	cd $(APP_REPO) && scripts/release.sh $(PROJECT_ID) $(CURDIR)
+
+promote: ## Open the PR that promotes dev's image to prod (TAG=<sha> to pick one)
+	gh workflow run promote-to-prod -R liranZiv27/utila-gitops $(if $(TAG),-f tag=$(TAG))
 
 verify: ## Check Argo CD, pods, xDS state and client load distribution
 	scripts/verify.sh $(NS)

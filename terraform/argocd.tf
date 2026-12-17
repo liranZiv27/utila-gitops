@@ -36,10 +36,10 @@ resource "helm_release" "argocd_root_app" {
         namespace   = "argocd"
         description = "Proxyless gRPC demo"
         sourceRepos = [var.gitops_repo_url]
-        destinations = [
-          { server = "https://kubernetes.default.svc", namespace = var.app_namespace },
-          { server = "https://kubernetes.default.svc", namespace = "argocd" },
-        ]
+        destinations = concat(
+          [for ns in var.app_namespaces : { server = "https://kubernetes.default.svc", namespace = ns }],
+          [{ server = "https://kubernetes.default.svc", namespace = "argocd" }],
+        )
         clusterResourceWhitelist   = [{ group = "", kind = "Namespace" }]
         namespaceResourceWhitelist = [{ group = "*", kind = "*" }]
       }
