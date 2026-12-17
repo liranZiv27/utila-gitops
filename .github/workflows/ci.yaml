@@ -28,12 +28,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # pip instead of the checkov action: the action's container pins an old
+      # Checkov that misreads current google provider fields.
       - name: Checkov (Terraform)
-        uses: bridgecrewio/checkov-action@99bb2caf247dfd9f03cf984373bc6043d4e32ebf # v12.1347.0
-        with:
-          directory: terraform
-          framework: terraform
-          quiet: true
+        run: |
+          pipx install checkov
+          checkov -d terraform --framework terraform --quiet --compact
       - name: Trivy (Terraform + rendered chart)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
