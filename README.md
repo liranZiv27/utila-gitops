@@ -15,15 +15,15 @@ The application code (server, client, Dockerfile) lives in [utila-grpc-app](http
 | IAM | [`terraform/iam.tf`](terraform/iam.tf) | `roles/trafficdirector.client` granted to the `grpc-mesh` namespace only, through Workload Identity Federation (no Google service account keys, no GSA). |
 | Registry | [`terraform/registry.tf`](terraform/registry.tf) | Artifact Registry repo `grpc-mesh`. |
 | GitOps | [`terraform/argocd.tf`](terraform/argocd.tf) | Argo CD (Helm) and a root "app of apps" Application pointing at [`argocd/apps`](argocd/apps). |
-| Workloads | [`k8s/greeter`](k8s/greeter) | Namespace, service accounts, Service, HTTPRoute, server (3 replicas) and client Deployments, Kustomize image tag. |
+| Workloads | [`charts/greeter`](charts/greeter) | Helm chart: service accounts, Service, HTTPRoute, server (3 replicas) and client Deployments. Image tag in `values.yaml`. |
 
-After `terraform apply`, Terraform's job is done: everything in `argocd/` and `k8s/` is reconciled by Argo CD from Git (automated sync, prune and self-heal).
+After `terraform apply`, Terraform's job is done: everything in `argocd/` and `charts/` is reconciled by Argo CD from Git (automated sync, prune and self-heal).
 
 ```
 terraform apply ──▶ GKE + fleet + CSM + IAM + Argo CD + root Application
                                                    │ watches argocd/apps
                                                    ▼
-                                       Application "greeter" ──▶ k8s/greeter
+                                       Application "greeter" ──▶ charts/greeter (Helm)
 ```
 
 ## How the mesh is wired

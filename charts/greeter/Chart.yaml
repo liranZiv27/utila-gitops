@@ -1,0 +1,6 @@
+apiVersion: v2
+name: greeter
+description: Proxyless gRPC Greeter server and client on Google Cloud Service Mesh
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

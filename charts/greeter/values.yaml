@@ -1,0 +1,33 @@
+# Image built by Cloud Build from utila-grpc-app. scripts/release.sh in the
+# app repo bumps image.tag; Argo CD rolls the change out.
+image:
+  repository: us-central1-docker.pkg.dev/imposing-woods-196210/grpc-mesh/greeter
+  tag: latest
+  pullPolicy: IfNotPresent
+
+# Cloud Service Mesh xDS bootstrap (written by an init container per pod).
+mesh:
+  bootstrapImage: gcr.io/trafficdirector-prod/td-grpc-bootstrap:0.19.0
+  vpcNetworkName: mesh-vpc
+  xdsServerUri: trafficdirector.googleapis.com:443
+
+# Name of the Service the mesh discovers; clients dial
+# xds:///<service.name>.<namespace>.svc.cluster.local:<service.port>
+service:
+  name: helloworld
+  port: 50051
+
+server:
+  replicas: 3
+  adminPort: 8080
+  resources:
+    requests: { cpu: 50m, memory: 32Mi }
+    limits: { memory: 128Mi }
+
+client:
+  enabled: true
+  replicas: 1
+  interval: 1s
+  resources:
+    requests: { cpu: 20m, memory: 32Mi }
+    limits: { memory: 128Mi }

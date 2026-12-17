@@ -1,0 +1,14 @@
+# Used by Cloud Service Mesh for endpoint discovery and as the route's parent.
+# Clients never resolve it through kube-dns.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.service.name }}
+spec:
+  selector:
+    app: greeter-server
+  ports:
+    - name: grpc
+      port: {{ .Values.service.port }}
+      targetPort: grpc
+      appProtocol: grpc

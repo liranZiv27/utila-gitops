@@ -1,0 +1,40 @@
+{{- if .Values.client.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: greeter-client
+spec:
+  replicas: {{ .Values.client.replicas }}
+  selector:
+    matchLabels:
+      app: greeter-client
+  template:
+    metadata:
+      labels:
+        app: greeter-client
+        service.istio.io/canonical-name: greeter-client
+    spec:
+      serviceAccountName: greeter-client
+      securityContext:
+        {{- include "greeter.podSecurityContext" . | nindent 8 }}
+      initContainers:
+        {{- include "greeter.bootstrapInit" . | nindent 8 }}
+      containers:
+        - name: client
+          image: {{ include "greeter.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/client"]
+          args:
+            - --target={{ include "greeter.xdsTarget" . }}
+            - --interval={{ .Values.client.interval }}
+          env:
+            {{- include "greeter.bootstrapEnv" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.client.resources | nindent 12 }}
+          securityContext:
+            {{- include "greeter.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            {{- include "greeter.bootstrapMount" . | nindent 12 }}
+      volumes:
+        {{- include "greeter.bootstrapVolume" . | nindent 8 }}
+{{- end }}

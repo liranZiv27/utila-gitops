@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: greeter-server
+spec:
+  replicas: {{ .Values.server.replicas }}
+  selector:
+    matchLabels:
+      app: greeter-server
+  template:
+    metadata:
+      labels:
+        app: greeter-server
+        service.istio.io/canonical-name: greeter-server
+    spec:
+      serviceAccountName: greeter-server
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: greeter-server
+      securityContext:
+        {{- include "greeter.podSecurityContext" . | nindent 8 }}
+      initContainers:
+        {{- include "greeter.bootstrapInit" . | nindent 8 }}
+      containers:
+        - name: server
+          image: {{ include "greeter.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/server"]
+          args:
+            - --port={{ .Values.service.port }}
+            - --admin_port={{ .Values.server.adminPort }}
+          ports:
+            - name: grpc
+              containerPort: {{ .Values.service.port }}
+            - name: admin
+              containerPort: {{ .Values.server.adminPort }}
+          env:
+            {{- include "greeter.bootstrapEnv" . | nindent 12 }}
+          # Ready only once the xDS listener is SERVING: health follows the
+          # xDS serving mode and is probed on the plaintext admin port.
+          readinessProbe:
+            grpc:
+              port: {{ .Values.server.adminPort }}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: admin
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.server.resources | nindent 12 }}
+          securityContext:
+            {{- include "greeter.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            {{- include "greeter.bootstrapMount" . | nindent 12 }}
+      volumes:
+        {{- include "greeter.bootstrapVolume" . | nindent 8 }}
