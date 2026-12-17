@@ -17,7 +17,7 @@ Application code (server, client, Dockerfile) lives in [utila-grpc-app](https://
 | Dockerfile | [utila-grpc-app/Dockerfile](https://github.com/liranZiv27/utila-grpc-app/blob/main/Dockerfile) |
 | Kubernetes manifests, managed by Argo CD (Task 6) | [`charts/greeter`](charts/greeter), [`argocd/apps`](argocd/apps) |
 | Delivery: automatic to dev, manual promotion to prod | [Delivery pipeline](#delivery-pipeline), [ADR 0007](docs/adr/0007-continuous-delivery-and-manual-promotion.md) |
-| Evidence | [`docs/evidence/`](docs/evidence) |
+| Evidence (load balancing, scale-out, drain, CD to dev and promotion to prod, screenshots) | [`docs/evidence/`](docs/evidence) |
 | Design decisions | [`docs/adr/`](docs/adr) (0001 to 0007) |
 
 ## Architecture
@@ -81,7 +81,7 @@ There is no sidecar in the data path. The client gets endpoints from the mesh an
 * **Routing.** An `HTTPRoute` whose `parentRef` is the `helloworld` Service makes Cloud Service Mesh serve xDS for `xds:///helloworld.grpc-mesh.svc.cluster.local:50051`.
 * **Bootstrap.** A `td-grpc-bootstrap` init container writes the xDS bootstrap to an in-memory volume ([ADR 0003](docs/adr/0003-explicit-bootstrap-init-container.md)). The CSM observability env vars (`CSM_MESH_ID`, `CSM_WORKLOAD_NAME`, …) follow Google's guide.
 * **Identity.** Pods reach `trafficdirector.googleapis.com` as their Kubernetes service account, through Workload Identity Federation.
-* **Readiness and draining.** A server is Ready only once its xDS listener is SERVING. On SIGTERM it reports NOT_SERVING, waits for the mesh to drop the endpoint, then drains in-flight RPCs. A PDB keeps at least 2 of 3 up during node maintenance.
+* **Readiness and draining.** A server is Ready only once its xDS listener is SERVING. On SIGTERM it reports NOT_SERVING, waits for the mesh to drop the endpoint, then drains in-flight RPCs. A PDB (`maxUnavailable: 1`) keeps all but one server up during node maintenance.
 
 ## Deploy
 
