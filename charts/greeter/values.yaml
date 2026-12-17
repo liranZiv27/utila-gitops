@@ -21,7 +21,7 @@ service:
   port: 50051
 
 server:
-  replicas: 3
+  replicas: 5
   adminPort: 8080
   # Keep serving this long after SIGTERM while the mesh removes the endpoint,
   # then give in-flight RPCs up to stopTimeout. terminationGracePeriodSeconds
