@@ -1,0 +1,15 @@
+# The Service is only used by Cloud Service Mesh for endpoint discovery (and as
+# the HTTPRoute parent). Clients never resolve it through kube-dns.
+apiVersion: v1
+kind: Service
+metadata:
+  name: helloworld
+  namespace: grpc-mesh
+spec:
+  selector:
+    app: greeter-server
+  ports:
+    - name: grpc
+      port: 50051
+      targetPort: 50051
+      appProtocol: grpc

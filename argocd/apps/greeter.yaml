@@ -1,0 +1,23 @@
+# Child Application managed by the root app (see terraform/argocd.tf).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: greeter
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: GITOPS_REPO_URL
+    targetRevision: main
+    path: k8s/greeter
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: grpc-mesh
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=false
