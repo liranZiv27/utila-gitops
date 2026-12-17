@@ -11,7 +11,7 @@ Captured from the live environment (project `imposing-woods-196210`, cluster `gr
 | 5 | [`08-scale-out.txt`](08-scale-out.txt) | Servers scaled 3 → 5 **through a Git commit**. Within ~90s the same client channel (no restart) splits calls **10 / 10 / 10 / 10 / 10** across all five pods, with **0 errors**. This is the scale-out case that breaks with DNS + kube-proxy (write-up, issue 2). |
 | 6 | [`09-graceful-drain.txt`](09-graceful-drain.txt) | A server pod deleted mid-traffic: the client keeps going with **0 errors**, and the replacement pod gets traffic as soon as it is Ready. |
 | 7 | [`10-gcp-resources.txt`](10-gcp-resources.txt) | What the mesh built in GCP from the HTTPRoute: the CSM `Mesh` and route, an `INTERNAL_SELF_MANAGED` backend service on the GKE NEG (5 endpoints), the fleet membership, cluster settings (Dataplane V2, private nodes, authorized networks, Workload Identity), both image tags, and the namespace-scoped `trafficdirector.client` binding. |
-| 8 | [`screenshots/`](screenshots) | Argo CD and GCP console, below. |
+| 8 | [`screenshots/`](screenshots) | Argo CD and GCP console (GKE, Cloud Service Mesh, Artifact Registry), below. |
 
 ## Screenshots
 
@@ -27,9 +27,13 @@ Captured from the live environment (project `imposing-woods-196210`, cluster `gr
 
 ![Cloud Service Mesh](screenshots/03-cloud-service-mesh.png)
 
-**Artifact Registry.** The `grpc-mesh` Docker repository (us-central1) created by Terraform. The image tags (`6063fef`, `6bca228`, one per app commit) are listed in [`10-gcp-resources.txt`](10-gcp-resources.txt).
+**Artifact Registry: `greeter` image.** Two immutable tags, one per app commit: `6063fef` (first deploy) and `6bca228` (the listener-address fix), each built by Cloud Build and rolled out by bumping `image.tag` in Git.
 
 ![Artifact Registry](screenshots/04-artifact-registry.png)
+
+**GKE Service Mesh view.** Cloud Service Mesh lists `greeter-client` and `greeter-server` as mesh services. They are identified by the `service.istio.io/canonical-name` labels and `CSM_*` env vars from Google's guide. The request, error and latency columns are empty, and there is no edge between them, **because the binaries do not export CSM metrics**. For proxyless gRPC those come from the gRPC CSM OpenTelemetry plugin (`csm.EnableObservability`) plus a metrics exporter, which I listed as a next step rather than build. Traffic is proven instead by the client logs: the 20 / 20 / 20 and 10 / 10 / 10 / 10 / 10 splits in [`02-verify.txt`](02-verify.txt) and [`08-scale-out.txt`](08-scale-out.txt).
+
+![GKE Service Mesh](screenshots/05-gke-service-mesh-topology.png)
 
 ## Notes
 
