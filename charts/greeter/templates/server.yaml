@@ -14,6 +14,7 @@ spec:
         service.istio.io/canonical-name: greeter-server
     spec:
       serviceAccountName: greeter-server
+      terminationGracePeriodSeconds: {{ .Values.server.terminationGracePeriodSeconds }}
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
@@ -33,19 +34,29 @@ spec:
           args:
             - --port={{ .Values.service.port }}
             - --admin_port={{ .Values.server.adminPort }}
+            - --drain_delay={{ .Values.server.drainDelay }}
+            - --stop_timeout={{ .Values.server.stopTimeout }}
           ports:
             - name: grpc
               containerPort: {{ .Values.service.port }}
             - name: admin
               containerPort: {{ .Values.server.adminPort }}
           env:
-            {{- include "greeter.bootstrapEnv" . | nindent 12 }}
+            {{- include "greeter.bootstrapEnv" (dict "root" . "container" "server" "workload" "greeter-server") | nindent 12 }}
           # Ready only once the xDS listener is SERVING: health follows the
           # xDS serving mode and is probed on the plaintext admin port.
+          # Allow up to ~2 minutes for the first xDS config (IAM propagation on
+          # a fresh project can be slow) before liveness/readiness take over.
+          startupProbe:
+            tcpSocket:
+              port: admin
+            periodSeconds: 2
+            failureThreshold: 60
           readinessProbe:
             grpc:
               port: {{ .Values.server.adminPort }}
             periodSeconds: 5
+            failureThreshold: 2
           livenessProbe:
             tcpSocket:
               port: admin

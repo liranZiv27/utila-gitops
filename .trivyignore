@@ -1,0 +1,4 @@
+# KSV-0125 (trusted registries): images come from this project's Artifact
+# Registry and Google's gcr.io/trafficdirector-prod; an admission policy
+# (Binary Authorization) is the real control and is listed as a next step.
+KSV-0125

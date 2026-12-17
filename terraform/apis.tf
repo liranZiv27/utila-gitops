@@ -23,4 +23,11 @@ resource "google_project_service" "services" {
   disable_on_destroy = false
 }
 
+# Newly enabled APIs create their service agents asynchronously; creating the
+# fleet membership or mesh feature right away can fail with 403.
+resource "time_sleep" "apis" {
+  create_duration = "90s"
+  depends_on      = [google_project_service.services]
+}
+
 data "google_project" "current" {}

@@ -29,10 +29,25 @@ resource "helm_release" "argocd_root_app" {
   version    = var.argocd_apps_chart_version
 
   values = [yamlencode({
+    # Dedicated project: only this repo, only the app and argocd namespaces,
+    # and Namespace as the only cluster-scoped kind.
+    projects = {
+      grpc-mesh = {
+        namespace   = "argocd"
+        description = "Proxyless gRPC demo"
+        sourceRepos = [var.gitops_repo_url]
+        destinations = [
+          { server = "https://kubernetes.default.svc", namespace = var.app_namespace },
+          { server = "https://kubernetes.default.svc", namespace = "argocd" },
+        ]
+        clusterResourceWhitelist   = [{ group = "", kind = "Namespace" }]
+        namespaceResourceWhitelist = [{ group = "*", kind = "*" }]
+      }
+    }
     applications = {
       root = {
         namespace  = "argocd"
-        project    = "default"
+        project    = "grpc-mesh"
         finalizers = ["resources-finalizer.argocd.argoproj.io"]
         source = {
           repoURL        = var.gitops_repo_url

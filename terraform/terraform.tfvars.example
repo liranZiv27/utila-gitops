@@ -1,2 +1,4 @@
-project_id      = "my-project-id"
-gitops_repo_url = "https://github.com/<github-user>/utila-gitops.git"
+project_id          = "my-project-id"
+gitops_repo_url     = "https://github.com/<github-user>/utila-gitops.git"
+admin_cidrs         = ["203.0.113.10/32"] # your public IP: curl -s https://checkip.amazonaws.com
+deletion_protection = false               # demo only

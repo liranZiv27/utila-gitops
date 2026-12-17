@@ -2,11 +2,14 @@
 # app repo bumps image.tag; Argo CD rolls the change out.
 image:
   repository: us-central1-docker.pkg.dev/imposing-woods-196210/grpc-mesh/greeter
-  tag: latest
+  tag: "" # immutable commit SHA, set by release.sh; never "latest"
   pullPolicy: IfNotPresent
 
 # Cloud Service Mesh xDS bootstrap (written by an init container per pod).
 mesh:
+  # proj-<project number>; `terraform output mesh_id`. Feeds CSM_MESH_ID for
+  # Cloud Service Mesh observability labels.
+  meshId: proj-702504216265
   bootstrapImage: gcr.io/trafficdirector-prod/td-grpc-bootstrap:0.19.0
   vpcNetworkName: mesh-vpc
   xdsServerUri: trafficdirector.googleapis.com:443
@@ -20,6 +23,14 @@ service:
 server:
   replicas: 3
   adminPort: 8080
+  # Keep serving this long after SIGTERM while the mesh removes the endpoint,
+  # then give in-flight RPCs up to stopTimeout. terminationGracePeriodSeconds
+  # is derived from both.
+  drainDelay: 5s
+  stopTimeout: 20s
+  terminationGracePeriodSeconds: 35
+  pdb:
+    maxUnavailable: 1
   resources:
     requests: { cpu: 50m, memory: 32Mi }
     limits: { memory: 128Mi }

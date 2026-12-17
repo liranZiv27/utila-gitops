@@ -8,7 +8,7 @@ metadata:
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
-  project: default
+  project: grpc-mesh
   source:
     repoURL: https://github.com/liranZiv27/utila-gitops.git
     targetRevision: main

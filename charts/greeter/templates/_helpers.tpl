@@ -3,7 +3,7 @@ xds:///{{ .Values.service.name }}.{{ .Release.Namespace }}.svc.cluster.local:{{ 
 {{- end }}
 
 {{- define "greeter.image" -}}
-{{ .Values.image.repository }}:{{ .Values.image.tag }}
+{{ .Values.image.repository }}:{{ required "image.tag must be set to an immutable tag (commit SHA)" .Values.image.tag }}
 {{- end }}
 
 {{/* Pod-level security context shared by server and client. */}}
@@ -42,9 +42,30 @@ capabilities:
       mountPath: /tmp/bootstrap/
 {{- end }}
 
+{{/* xDS bootstrap location plus the CSM observability labels from Google's guide. */}}
 {{- define "greeter.bootstrapEnv" -}}
 - name: GRPC_XDS_BOOTSTRAP
   value: /tmp/grpc-xds/td-grpc-bootstrap.json
+- name: POD_NAME
+  valueFrom:
+    fieldRef:
+      fieldPath: metadata.name
+- name: NAMESPACE_NAME
+  valueFrom:
+    fieldRef:
+      fieldPath: metadata.namespace
+- name: CONTAINER_NAME
+  value: {{ .container }}
+- name: CSM_WORKLOAD_NAME
+  value: {{ .workload }}
+- name: CSM_CANONICAL_SERVICE_NAME
+  valueFrom:
+    fieldRef:
+      fieldPath: metadata.labels['service.istio.io/canonical-name']
+- name: CSM_MESH_ID
+  value: {{ .root.Values.mesh.meshId }}
+- name: OTEL_RESOURCE_ATTRIBUTES
+  value: k8s.pod.name=$(POD_NAME),k8s.namespace.name=$(NAMESPACE_NAME),k8s.container.name=$(CONTAINER_NAME)
 {{- end }}
 
 {{- define "greeter.bootstrapMount" -}}

@@ -28,7 +28,7 @@ spec:
             - --target={{ include "greeter.xdsTarget" . }}
             - --interval={{ .Values.client.interval }}
           env:
-            {{- include "greeter.bootstrapEnv" . | nindent 12 }}
+            {{- include "greeter.bootstrapEnv" (dict "root" . "container" "client" "workload" "greeter-client") | nindent 12 }}
           resources:
             {{- toYaml .Values.client.resources | nindent 12 }}
           securityContext:
