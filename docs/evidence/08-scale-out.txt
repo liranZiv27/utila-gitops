@@ -1,0 +1,21 @@
+# Scale-out 3 -> 5 servers through Git (commit 71bedd8), change pushed at 2026-12-17T09:36:03Z
+
+$ kubectl -n grpc-mesh get pods -l app=greeter-server -o wide
+NAME                            READY   STATUS    RESTARTS   AGE     IP           NODE                                  NOMINATED NODE   READINESS GATES
+greeter-server-6769b9df-2nv4r   1/1     Running   0          4m7s    10.20.2.10   gke-grpc-mesh-default-9df230f4-lv7h   <none>           1/1
+greeter-server-6769b9df-qbpcm   1/1     Running   0          3m50s   10.20.1.11   gke-grpc-mesh-default-9df230f4-s8nf   <none>           1/1
+greeter-server-6769b9df-rbfvs   1/1     Running   0          98s     10.20.0.17   gke-grpc-mesh-default-9df230f4-1j8z   <none>           1/1
+greeter-server-6769b9df-t628n   1/1     Running   0          3m34s   10.20.2.11   gke-grpc-mesh-default-9df230f4-lv7h   <none>           1/1
+greeter-server-6769b9df-xs7pt   1/1     Running   0          98s     10.20.1.12   gke-grpc-mesh-default-9df230f4-s8nf   <none>           1/1
+
+# Client: last 50 calls grouped by server pod (no client restart, same channel)
+  10 "served_by":"greeter-server-6769b9df-2nv4r"
+  10 "served_by":"greeter-server-6769b9df-qbpcm"
+  10 "served_by":"greeter-server-6769b9df-rbfvs"
+  10 "served_by":"greeter-server-6769b9df-t628n"
+  10 "served_by":"greeter-server-6769b9df-xs7pt"
+
+# Client errors since 2026-12-17T09:36:03Z:
+0
+# Client restarts:
+0

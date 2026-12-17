@@ -1,0 +1,79 @@
+
+=== Argo CD applications ===
+NAME      SYNC     HEALTH    REVISION
+greeter   Synced   Healthy   e26f0b0148ce6dfde653524097bc1d53a09afd9d
+root      Synced   Healthy   7d9dd6e6fda09ee32090eb68cf76edd8b7598660
+
+=== Workloads in grpc-mesh ===
+NAME                             READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS   IMAGES                                                                       SELECTOR
+deployment.apps/greeter-client   1/1     1            1           14m   client       us-central1-docker.pkg.dev/imposing-woods-196210/grpc-mesh/greeter:6bca228   app=greeter-client
+deployment.apps/greeter-server   3/3     3            3           14m   server       us-central1-docker.pkg.dev/imposing-woods-196210/grpc-mesh/greeter:6bca228   app=greeter-server
+
+NAME                                  READY   STATUS    RESTARTS   AGE    IP           NODE                                  NOMINATED NODE   READINESS GATES
+pod/greeter-client-5ccff487f7-9pgjq   1/1     Running   0          116s   10.20.1.10   gke-grpc-mesh-default-9df230f4-s8nf   <none>           <none>
+pod/greeter-server-6769b9df-2nv4r     1/1     Running   0          116s   10.20.2.10   gke-grpc-mesh-default-9df230f4-lv7h   <none>           1/1
+pod/greeter-server-6769b9df-qbpcm     1/1     Running   0          99s    10.20.1.11   gke-grpc-mesh-default-9df230f4-s8nf   <none>           1/1
+pod/greeter-server-6769b9df-t628n     1/1     Running   0          83s    10.20.2.11   gke-grpc-mesh-default-9df230f4-lv7h   <none>           1/1
+
+NAME                 TYPE        CLUSTER-IP    EXTERNAL-IP   PORT(S)     AGE   SELECTOR
+service/helloworld   ClusterIP   10.30.2.214   <none>        50051/TCP   14m   app=greeter-server
+
+NAME                                             HOSTNAMES   AGE
+httproute.gateway.networking.k8s.io/helloworld               14m
+
+NAME                                        MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+poddisruptionbudget.policy/greeter-server   N/A             1                 1                     14m
+
+NAME                                                   POD-SELECTOR         AGE
+networkpolicy.networking.k8s.io/default-deny-ingress   <none>               14m
+networkpolicy.networking.k8s.io/greeter-server-grpc    app=greeter-server   14m
+
+=== Fleet / Cloud Service Mesh state ===
+membershipSpecs:
+  projects/702504216265/locations/us-central1/memberships/grpc-mesh:
+    mesh:
+      configApi: CONFIG_API_GATEWAY
+membershipStates:
+  projects/702504216265/locations/us-central1/memberships/grpc-mesh:
+    servicemesh:
+      controlPlaneManagement:
+        details:
+        - code: REVISION_READY
+          details: 'Ready: csm-managed-gateway'
+        state: ACTIVE
+      dataPlaneManagement:
+        details:
+        - code: DISABLED
+          details: Data Plane Management is not enabled.
+        state: DISABLED
+    state:
+      code: OK
+      description: |-
+        Revision ready for use: csm-managed-gateway.
+        All Canonical Services have been reconciled successfully.
+      updateTime: '2026-12-17T09:34:25.837653946Z'
+
+=== Server: xDS serving mode (from logs) ===
+Found 3 pods, using pod/greeter-server-6769b9df-2nv4r
+Defaulted container "server" out of: server, grpc-td-init (init)
+{"time":"2026-12-17T09:33:43.427977358Z","level":"INFO","msg":"xDS serving mode changed","addr":"0.0.0.0:50051","mode":"SERVING","err":null}
+
+=== xDS config received by a server pod (CSDS, via admin port) ===
+   1                             "name": "inbound|default_inbound_config-50051",
+   1                           "name": "envoy.filters.http.router",
+   1                         "name": "inbound|default_inbound_config-50051",
+   1                     "name": "envoy.http_connection_manager",
+   1             "name": "grpc/server?xds.resource.listening_address=0.0.0.0:50051",
+   1           "clientStatus": "ACKED"
+   1           "name": "grpc/server?xds.resource.listening_address=0.0.0.0:50051",
+   1           "typeUrl": "type.googleapis.com/envoy.config.listener.v3.Listener",
+
+=== Client: last 60 calls, grouped by server pod ===
+Defaulted container "client" out of: client, grpc-td-init (init)
+  20 "served_by":"greeter-server-6769b9df-2nv4r"
+  20 "served_by":"greeter-server-6769b9df-qbpcm"
+  20 "served_by":"greeter-server-6769b9df-t628n"
+
+=== Client: errors in the last 500 lines ===
+Defaulted container "client" out of: client, grpc-td-init (init)
+2

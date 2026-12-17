@@ -1,0 +1,20 @@
+# Graceful drain: delete server pod greeter-server-6769b9df-2nv4r at 2026-12-17T09:37:56Z (simulates eviction / rolling update)
+
+pod "greeter-server-6769b9df-2nv4r" deleted from grpc-mesh namespace
+
+# Client calls since 2026-12-17T09:37:56Z, grouped by server pod:
+   7 "served_by":"greeter-server-6769b9df-mb24v"
+  11 "served_by":"greeter-server-6769b9df-qbpcm"
+  12 "served_by":"greeter-server-6769b9df-rbfvs"
+  12 "served_by":"greeter-server-6769b9df-t628n"
+  11 "served_by":"greeter-server-6769b9df-xs7pt"
+
+# Client errors since 2026-12-17T09:37:56Z:
+0
+
+NAME                            READY   STATUS    RESTARTS   AGE
+greeter-server-6769b9df-mb24v   1/1     Running   0          53s
+greeter-server-6769b9df-qbpcm   1/1     Running   0          4m55s
+greeter-server-6769b9df-rbfvs   1/1     Running   0          2m43s
+greeter-server-6769b9df-t628n   1/1     Running   0          4m39s
+greeter-server-6769b9df-xs7pt   1/1     Running   0          2m43s

@@ -1,0 +1,106 @@
+{
+  "config": [
+    {
+      "node": {
+        "id": "projects/702504216265/networks/mesh:gsmmesh-ii87-grpc-mesh-us-central1-a-ii87tz3bv5p0/nodes/996f6e4f-55f0-4ebc-a833-3c822af238cb",
+        "cluster": "cluster",
+        "metadata": {
+          "INSTANCE_IP": "10.20.1.11",
+          "TRAFFICDIRECTOR_GRPC_BOOTSTRAP_GENERATOR_SHA": "a756beb5f56c84555095aa3622bdddd843fef95a",
+          "TRAFFIC_DIRECTOR_CLIENT_ENVIRONMENT": {
+            "GCP-ZONE": "us-central1-a",
+            "GKE-CLUSTER": "grpc-mesh",
+            "GKE-LOCATION": "us-central1-a",
+            "GKE-POD": "greeter-server-6769b9df-qbpcm",
+            "INSTANCE-IP": "10.20.1.11"
+          }
+        },
+        "locality": {
+          "zone": "us-central1-a"
+        },
+        "userAgentName": "gRPC Go",
+        "userAgentVersion": "1.86.0",
+        "clientFeatures": [
+          "envoy.lb.does_not_support_overprovisioning",
+          "xds.config.resource-in-sotw"
+        ]
+      },
+      "genericXdsConfigs": [
+        {
+          "typeUrl": "type.googleapis.com/envoy.config.listener.v3.Listener",
+          "name": "grpc/server?xds.resource.listening_address=0.0.0.0:50051",
+          "versionInfo": "1797499458469205489",
+          "xdsConfig": {
+            "@type": "type.googleapis.com/envoy.config.listener.v3.Listener",
+            "address": {
+              "socketAddress": {
+                "address": "0.0.0.0",
+                "portValue": 50051
+              }
+            },
+            "filterChains": [
+              {
+                "filters": [
+                  {
+                    "name": "envoy.http_connection_manager",
+                    "typedConfig": {
+                      "@type": "type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager",
+                      "forwardClientCertDetails": "APPEND_FORWARD",
+                      "httpFilters": [
+                        {
+                          "name": "envoy.filters.http.router",
+                          "typedConfig": {
+                            "@type": "type.googleapis.com/envoy.extensions.filters.http.router.v3.Router"
+                          }
+                        }
+                      ],
+                      "routeConfig": {
+                        "name": "inbound|default_inbound_config-50051",
+                        "virtualHosts": [
+                          {
+                            "name": "inbound|default_inbound_config-50051",
+                            "domains": [
+                              "*"
+                            ],
+                            "routes": [
+                              {
+                                "match": {
+                                  "prefix": "/"
+                                },
+                                "decorator": {
+                                  "operation": "default_inbound_config/*"
+                                },
+                                "nonForwardingAction": {}
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      "setCurrentClientCertDetails": {
+                        "subject": true,
+                        "dns": true,
+                        "uri": true
+                      },
+                      "statPrefix": "default_inbound_config",
+                      "upgradeConfigs": [
+                        {
+                          "upgradeType": "websocket"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ],
+            "name": "grpc/server?xds.resource.listening_address=0.0.0.0:50051",
+            "reusePort": true,
+            "trafficDirection": "INBOUND"
+          },
+          "lastUpdated": "2026-12-17T09:33:57.670666975Z",
+          "clientStatus": "ACKED"
+        }
+      ],
+      "clientScope": "#server"
+    }
+  ]
+}

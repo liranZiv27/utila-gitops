@@ -1,0 +1,5 @@
+envoy.service.status.v3.ClientStatusDiscoveryService
+grpc.channelz.v1.Channelz
+grpc.health.v1.Health
+grpc.reflection.v1.ServerReflection
+grpc.reflection.v1alpha.ServerReflection
