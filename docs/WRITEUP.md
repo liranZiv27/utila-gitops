@@ -1,196 +1,247 @@
-# gRPC Load Balancing on Kubernetes: Analysis and Architecture Decision
+# gRPC Load Balancing on Kubernetes: Analysis and Recommendation
 
-*Senior DevOps home assignment, Part 1 write-up and the reasoning behind the Part 2 implementation. Sources were checked in December 2026.*
+**Author:** Liran Ziv · **Date:** December 2026 · **Scope:** Part 1 of the Senior DevOps home assignment, and the reasoning behind the Part 2 implementation
+
+Numbers in brackets, like [1], point to the references at the end. Lines marked **My take** are my own conclusions.
+
+---
 
 ## TL;DR
 
-- **The problem.** A Kubernetes `ClusterIP` Service balances **TCP connections**, not requests. gRPC sends all of a client's RPCs over **one long-lived, multiplexed HTTP/2 connection**. Once that connection reaches a pod, every RPC from that client lands on the same pod for as long as the connection lives. DNS-based discovery doesn't help, because DNS returns either a single virtual IP or a list of pod IPs that the client reads only when a connection breaks.
-- **The effects.** Hot pods, new pods from HPA scale-out that get no traffic, imbalance that lasts after rollouts, slow reaction to endpoint changes, and one slow pod raising tail latency for all of its pinned clients.
-- **The fix.** Balancing must happen **per request (L7)**, using a **live list of endpoints**. That can live in the client library, in a sidecar or node proxy, or in a gRPC library configured by a control plane.
-- **Recommendation for GCP:** **Cloud Service Mesh (CSM) with proxyless gRPC (xDS)** for Go-to-Go gRPC traffic. It balances per request inside the grpc-go library, Google runs the control plane, it adds no sidecar hop or sidecar CPU, and it fits GKE natively (Gateway API, Workload Identity, Cloud Monitoring). **Linkerd** is the strongest sidecar-based alternative if we need a portable, multi-protocol mesh. Envoy-based CSM or Istio is the choice for non-gRPC and ingress traffic.
+- Kubernetes Services balance **connections**. gRPC sends every request from a client over **one long-lived HTTP/2 connection**. The result: each client gets pinned to a single server pod, and adding pods does not spread the load.
+- DNS does not help. A regular Service name resolves to one virtual IP. Even with a headless Service, the default Go gRPC client uses only the first address and rarely looks the name up again.
+- The fix is to balance **per request** instead of per connection: in the client, in a proxy next to the client, or in a shared proxy.
+- **My recommendation for GCP:** Google Cloud Service Mesh with **proxyless gRPC** for Go-to-Go traffic. It balances every request and adds mesh features without a sidecar, and Google runs the control plane. The main trade-offs are GCP lock-in and a smaller feature set than Envoy.
+- If a fix is needed right away, or there are only a few services, Go client-side settings (headless Service + `round_robin` + `MaxConnectionAge`) are a good first step.
+
+Part 2 of the assignment requires Cloud Service Mesh with proxyless gRPC. Here it happens to match my recommendation, but the analysis below stands on its own.
 
 ---
 
-## 1. Root cause: why gRPC over HTTP/2 with DNS balances badly
+## 1. The problem
 
-### 1.1 HTTP/2 multiplexing on one long-lived connection
-HTTP/2 carries many concurrent requests ("streams") over a single TCP connection. gRPC is built on that and deliberately keeps connections open for hours, with keepalives, to avoid handshake and TLS costs. A gRPC `ClientConn` therefore usually holds **one connection per backend address it knows about**, and reuses it for every RPC.
+Throughout this document I use one example: **3 `greeter-client` pods** calling a **`greeter-server` Service with 10 pods** over gRPC, inside one GKE cluster.
 
-### 1.2 kube-proxy balances at L4, once per connection
-A `ClusterIP` Service is a virtual IP. kube-proxy (iptables, IPVS or nftables), or an eBPF replacement such as Cilium's, picks a backend pod **when the TCP connection is opened** and then forwards packets for that connection. It never sees individual HTTP/2 streams. One connection means one pod, permanently.
+Three things combine:
 
-### 1.3 DNS gives either one VIP or a list the client reads too rarely
-- **Normal Service:** DNS returns **one A record**, the VIP, so client-side balancing has nothing to choose between.
-- **Headless Service (`clusterIP: None`):** DNS returns **every ready pod IP**. But:
-  - grpc-go's default policy is **`pick_first`**. It connects to one address and ignores the rest, unless the service config selects `round_robin`.
-  - The grpc-go DNS resolver **re-resolves only when a connection fails or closes**, not on a timer and not according to TTL. New pods stay invisible until something breaks.
-  - CoreDNS caching and TTLs add more delay on top of that.
+1. **gRPC uses one long-lived HTTP/2 connection per client.** All RPCs from that client are multiplexed over it, and the connection can stay open for hours or days.
+2. **Kubernetes Services balance per connection.** kube-proxy (or its eBPF replacement, such as GKE Dataplane V2) picks a backend pod when the TCP connection is opened. After that, everything on that connection goes to the same pod.
+3. **DNS gives the client nothing to balance between.**
+   - A regular (ClusterIP) Service name resolves to one virtual IP, so the client sees a single address.
+   - A headless Service returns all pod IPs, but the Go gRPC client defaults to `pick_first`, which uses only one of them.
+   - Even with `round_robin` turned on, the gRPC DNS resolver ignores DNS TTLs. It looks the name up again only when a connection breaks or is closed, and no more than once every 30 seconds [3].
 
-### 1.4 Why HTTP/1.1 doesn't suffer from this
-HTTP/1.1 has no multiplexing: **one connection carries one request at a time**. To run requests concurrently, clients open **pools of connections**, and those connections are closed and reopened all the time (idle timeouts, `Connection: close`, pool limits). Every new connection gets a fresh L4 decision from kube-proxy, so load spreads across pods statistically and **new pods start receiving traffic as soon as new connections open**. The same L4 balancer that fails for gRPC works acceptably for HTTP/1.1 because connections are many and short-lived.
+In the example, each of the 3 clients opens one connection and kube-proxy picks one pod for each. **At most 3 of the 10 server pods receive traffic**, and fewer if two clients land on the same pod.
+
+```mermaid
+flowchart LR
+    c1[client-1] -- one HTTP/2 connection --> s1["server-1 (busy)"]
+    c2[client-2] -- one HTTP/2 connection --> s4["server-4 (busy)"]
+    c3[client-3] -- one HTTP/2 connection --> s7["server-7 (busy)"]
+    idle["server-2, 3, 5, 6, 8, 9, 10 (idle)"]
+```
 
 ---
 
-## 2. Issues and how they affect Kubernetes reliability and scaling
+## 2. Issues this causes
 
-| # | Issue | Kubernetes example | Effect |
+| # | Issue | What happens in the example | Impact |
 |---|---|---|---|
-| 1 | **Hot pods / skew** | 3 client pods call a 10-replica `orders` Deployment through a ClusterIP. At most 3 server pods get any traffic and the other 7 idle. | Uneven CPU, latency spikes and OOMs on hot pods; capacity you pay for goes unused. |
-| 2 | **HPA scale-out doesn't help** | A traffic spike pushes CPU to 90%, so the HPA grows the Deployment from 4 to 12 pods. Existing clients stay on the original 4 connections. | Autoscaling "works" on paper, but hot pods stay saturated while new pods idle. The HPA may keep scaling to its maximum. |
-| 3 | **Imbalance persists after rollouts** | During a rolling update, clients reconnect to whichever pods are ready first. Those early pods end up holding most connections until the next restart. | Each deploy leaves a lasting, random skew that looks like a "noisy pod". |
-| 4 | **Stale endpoint lists (headless DNS)** | With `dns:///orders-headless:50051` and `round_robin`, pods added after the last resolution never get traffic. Removed pods are only dropped after errors. | Slow scale-out, failed RPCs during scale-in and node drains, longer recovery from incidents. |
-| 5 | **One slow pod raises tail latency** | One pod on a noisy node becomes 50 ms slower. Every client pinned to it, or round-robin sending it 1/N of requests, sees its p99 go up. | SLO breaches with no single "down" signal, because health checks still pass. |
+| 1 | **Uneven load ("hot pods")** | 3 pods handle all the traffic; 7 are idle. | Hot pods hit their CPU limit (throttling) or memory limit (OOMKilled). Latency and errors rise while the service looks under-used overall. |
+| 2 | **Scaling out does not help** | Hot pods run at ~90% CPU and idle pods at ~5%, so the HPA sees an average of ~30% ((3 × 90 + 7 × 5) / 10) and does not scale. If replicas are added anyway, they get no traffic, because existing connections never move. | Autoscaling stops working, and we pay for replicas that take no load. Teams over-provision to compensate. |
+| 3 | **Deployments and scale-down** | During a rolling update, old pods close their connections and all clients reconnect at the same time, crowding onto the first new pods that become Ready. RPCs that are in flight on a closing connection can fail unless the server shuts down gracefully. | Error and latency spikes on every deploy. The imbalance created during a deploy stays until the next one. |
+| 4 | **A slow or unhealthy pod keeps its traffic** | A pod on a noisy node, or in a long GC pause, stays pinned to its client. Nothing moves the traffic away. | One bad pod degrades a third of all requests. In Buoyant's 2026 benchmark, a connection pinned to a pod with 200 ms of added delay had a p99 of about 203 ms [7]. |
+
+**In short:**
+
+- **Reliability:** latency and errors depend on which pod a client happened to land on, and every deploy causes a spike.
+- **Scaling:** capacity cannot be added by adding pods, so the HPA and capacity planning based on averages both give wrong answers.
 
 ---
 
-## 3. Solution options
+## 3. Why HTTP/1.1 does not have this problem
 
-### 3.1 Go client-side changes (no mesh)
-- **Headless Service + `dns:///` + `round_robin`** in the service config (`grpc.WithDefaultServiceConfig(`{"loadBalancingConfig":[{"round_robin":{}}]}`)`). The client holds connections to every pod and rotates RPCs between them.
-- **Server-side `MaxConnectionAge` / `MaxConnectionAgeGrace`** (keepalive.ServerParameters, [gRFC A9](https://github.com/grpc/proposal/blob/master/A9-server-side-conn-mgt.md)). The server politely closes connections (GOAWAY) every few minutes. Clients reconnect and **re-resolve DNS**, which slowly corrects skew and finds new pods. This is the "three lines of configuration" fix described by [Jamf](https://medium.com/jamf-engineering/how-three-lines-of-configuration-solved-our-grpc-scaling-issues-in-kubernetes-ca1ff13f7f06).
-- **Pros:** No infrastructure, cheap, quick to adopt.
-- **Cons:** Balancing is still only as fresh as the last DNS lookup (seconds to minutes). It must be added to every service in every language. No mTLS, retries policy, traffic splitting or uniform telemetry. Round-robin isn't latency-aware.
+HTTP/1.1 carries only one request at a time on a connection. To send requests in parallel, clients keep a pool of connections, and those connections are regularly closed and reopened (idle timeouts, keep-alive limits, `Connection: close`). Every new connection is a new balancing decision for kube-proxy, so across many connections the load evens out [1].
 
-### 3.2 Linkerd (sidecar mesh)
-- A Rust micro-proxy ("linkerd2-proxy") is injected next to every pod. It terminates HTTP/2 and balances **every request** using **EWMA (latency-weighted) load balancing** over endpoints it watches live from the Kubernetes API ([docs](https://linkerd.io/docs/reference/load-balancing/), [the original Kubernetes blog post](https://kubernetes.io/blog/2018/11/07/grpc-load-balancing-on-kubernetes-without-tears/)). It adds automatic mTLS and golden metrics.
-- **Benchmark (vendor-run, take with care):** Buoyant, the company behind Linkerd, [published in June 2026](https://www.buoyant.io/blog/benchmarking-grpc-load-balancing-on-kubernetes-linkerd-vs-istio-vs-cilium-under-a-slow-pod) a test with 5 gRPC backends, one of them slow. Linkerd's EWMA kept p99 lowest and avoided the slow pod, while L4 or connection-level options (plain Kubernetes, Cilium L4, and Istio ambient in their setup) gave bimodal latency. **Buoyant has a commercial interest in this result.** The harness and raw data are public, but we treat it as directional evidence, not proof.
-- **Pros:** Best-in-class latency-aware L7 balancing, simple to operate, language-agnostic.
-- **Cons:** A sidecar per pod (memory, CPU, an extra hop each way). Not a GCP-managed service. Stable releases now come from Buoyant's distribution, while open source ships edge releases.
-
-### 3.3 Envoy (sidecar or standalone)
-- An L7 proxy with native HTTP/2 and gRPC support. It offers per-request balancing (round robin, least request, ring hash, Maglev), outlier detection, retries and circuit breaking. It can run as a **sidecar** (Istio, CSM with Envoy) or as a **standalone/middle proxy** in front of a service.
-- **Pros:** The most features, the industry-standard xDS data plane, works with every language and protocol.
-- **Cons:** Heavier per pod than Linkerd's proxy. Complex to run yourself without a control plane. A standalone proxy adds a network hop and becomes a scaling point of its own.
-
-### 3.4 Istio: sidecar vs ambient
-- **Sidecar mode:** Envoy per pod, per-request L7 balancing. Solves the problem, at a sidecar's cost.
-- **Ambient mode:** a per-node **ztunnel** handles L4 and mTLS only. **ztunnel alone does not fix gRPC pinning**, because it is connection-level. Per-request L7 balancing needs a **waypoint proxy** (Envoy) per namespace or service ([ambient data plane](https://istio.io/latest/docs/ambient/architecture/data-plane/)).
-- **Pros:** Ambient removes sidecars and lowers cost.
-- **Cons:** You must deploy waypoints to get L7 balancing for gRPC. It is more moving parts to run yourself unless you use a managed offering.
-
-### 3.5 Managed service mesh: Cloud Service Mesh (Envoy or proxyless)
-Google's [Cloud Service Mesh](https://docs.cloud.google.com/service-mesh/docs/proxyless-overview) provides a **Google-managed, global xDS control plane** (the former Traffic Director) with two data planes:
-- **Envoy sidecars:** any protocol, the full Istio-compatible feature set.
-- **Proxyless gRPC:** the gRPC library itself is the xDS client. No sidecar, no extra hop.
-
-**Pros:** Managed control plane, integration with GKE and Gateway API, Workload Identity, Cloud Monitoring and Trace.
-**Cons:** Ties you to GCP. Proxyless is gRPC-only and supports fewer features than Envoy (see section 5.3).
-
-### 3.6 Other options found during research
-- **Cilium:** eBPF L4 by default, which is connection-level and does **not** fix gRPC pinning. L7 balancing goes through a per-node Envoy, at higher latency and with less isolation between tenants.
-- **Istio proxyless gRPC:** Istio's istiod can also serve xDS directly to gRPC clients ([Istio blog](https://istio.io/latest/blog/2021/proxyless-grpc/)). It is still experimental and supports fewer features than CSM.
-- **Lookaside balancing (grpclb):** deprecated in favour of xDS.
-- **Custom LB policies** ([grpc.io](https://grpc.io/docs/guides/custom-load-balancing)) and **weighted round robin with ORCA load reports**: powerful, but custom code to maintain.
-
-### 3.7 Comparison matrix
-
-| Option | Balancing granularity | Added latency | Ops cost | Languages | mTLS | L7 features (retries, splitting, outlier detection) | GCP fit |
-|---|---|---|---|---|---|---|---|
-| Client-side (headless + `round_robin` + `MaxConnectionAge`) | Per request, DNS-fresh only | None | Low infra, high per-service code | Per language | No (DIY) | Minimal | OK as a stopgap |
-| Linkerd | Per request, EWMA latency-aware | Low (Rust proxy) | Medium (self-run control plane, sidecars) | Any | Yes, automatic | Good | Works, but not managed |
-| Envoy sidecar (self-run) | Per request | Medium | High | Any | Yes, with control plane | Best | Possible but heavy |
-| Istio sidecar | Per request | Medium | High | Any | Yes | Best | Possible |
-| Istio ambient (ztunnel only) | **Per connection** | Very low | Medium | Any | Yes | No (needs waypoint) | Doesn't fix gRPC |
-| Istio ambient + waypoint | Per request | Medium | Medium–High | Any | Yes | Good | Possible |
-| Cilium (L4 / L7) | Per connection / per request | Low / Medium–High | Medium | Any | Yes (WireGuard/IPsec or mTLS mode) | Limited | GKE Dataplane V2 is Cilium-based but L4 |
-| CSM with Envoy | Per request | Medium | **Low (managed)** | Any | Yes | Best | **Native** |
-| **CSM proxyless gRPC** | **Per request, in library** | **None (no proxy)** | **Low (managed)** | gRPC: Go, Java, C++, Python | Supported via xDS security (extra setup) | Routing, splitting, retries, fault injection; LB limited to round robin / ring hash | **Native** |
+HTTP/2 removed the need for many connections. That is exactly what makes it efficient, and exactly what breaks connection-level balancing. This is not specific to gRPC: any HTTP/2 traffic between pods has the same issue.
 
 ---
 
-## 4. Decision for GCP: Cloud Service Mesh, proxyless gRPC
+## 4. Solutions compared
 
-**Chosen:** CSM proxyless gRPC for Go-to-Go traffic.
+Every solution does the same thing in principle: it moves the balancing decision from **per connection** to **per request** [1][2]. They differ in **where** that decision is made.
 
-**Why it beats the alternatives here:**
-1. **It fixes the root cause directly.** The grpc-go client receives the live endpoint list over xDS (EDS), from the control plane's view of the GKE Service, and balances every RPC across every ready pod. New pods get traffic within seconds, and removed pods drop out without waiting for errors.
-2. **No sidecar tax.** No extra hop, no proxy CPU or memory per pod, no sidecar startup or shutdown ordering. This matters most for chatty, latency-sensitive internal gRPC.
-3. **Managed control plane.** Google runs and scales xDS, with its SLA. We don't operate istiod or a Linkerd control plane.
-4. **Our services are Go and gRPC-only.** Proxyless's biggest limit, that it is gRPC-only and needs a supported library, doesn't affect us.
-5. **Native GCP integration.** Gateway API configuration on GKE, Workload Identity for control-plane auth, Cloud Monitoring for gRPC metrics.
+### 4.1 The options
 
-**When we would choose differently:**
-- Mixed protocols (REST, Kafka, databases) or many languages → **CSM with Envoy** or **Linkerd**.
-- Strong need for latency-aware balancing (EWMA) today → **Linkerd** (CSM proxyless offers round robin and ring hash).
-- A multi-cloud or portability requirement → **Linkerd** or **Istio** (open source, not GCP-only).
-- A quick fix this week, without a mesh → **headless + `round_robin` + `MaxConnectionAge`** as a stopgap.
+**Go client-side changes (no mesh).** Make the Service headless, turn on `round_robin` in the client, and set `MaxConnectionAge` on the server so connections are closed every few minutes and clients look DNS up again [16]. Datadog uses this pattern at scale [4]. It is cheap and adds no proxy. On the other hand, the pod list can be minutes old, every service has to be configured correctly, and there is no mTLS, retries or traffic splitting.
 
-**Hybrid that scales:** proxyless for internal Go gRPC, Envoy (CSM or a GKE Gateway) at the edge and for non-gRPC traffic, all under one CSM control plane.
+**Linkerd.** A lightweight sidecar proxy (written in Rust) in every pod. It balances every request automatically and prefers faster pods, with no configuration [5]. Since 2024, stable builds are distributed through Buoyant Enterprise for Linkerd, which is free for companies under 50 employees and paid above that. The code itself is still Apache 2.0 [6]. The cost is a sidecar in every pod and a control plane to operate.
+
+**Envoy.** The most capable L7 proxy: many balancing algorithms, automatic removal of failing pods, retries and zone-aware routing. It needs a control plane to configure it. It is usually deployed as a sidecar through Istio, which gives the most flexibility and the highest operational effort. It can also run as a shared proxy in front of a service: fewer proxies, but an extra network hop and one more component to scale.
+
+**Istio ambient mode.** Istio without sidecars. A shared proxy on each node handles encryption and connection-level traffic, and an optional shared L7 proxy (a "waypoint") handles request-level work [8]. For gRPC balancing the waypoint is required; without it, connections are still pinned [7].
+
+**Cilium (GKE Dataplane V2 is based on it).** By default, Cilium replaces kube-proxy with eBPF but still balances per connection, so gRPC stays pinned. Per-request balancing requires turning on its per-node Envoy and adding extra configuration [7].
+
+**Managed service meshes.**
+
+- **Google Cloud Service Mesh (CSM).** In 2024 Google merged Traffic Director and Anthos Service Mesh into one product [9]. Google runs the control plane, and it supports both Envoy sidecars and proxyless gRPC [9][10]. Standalone pricing is per mesh client, about $0.50 per pod per month [12].
+- **AWS App Mesh.** Discontinued on 30 September 2026 [13], so it is no longer an option.
+
+**Other: GKE internal Application Load Balancer.** Through the Gateway API, GKE can put a Google-managed L7 load balancer in front of the gRPC service, using HTTP/2 to the pods. It balances every request with no code changes. However, every internal call takes an extra network hop through the load balancer and is billed per GB processed. It suits traffic coming into the cluster better than service-to-service calls.
+
+### 4.2 Comparison
+
+| Option | Where the per-request decision is made | Code changes | Extra proxy in the request path | Ops effort | mTLS / retries / traffic split | Main drawback |
+|---|---|---|---|---|---|---|
+| Go client-side settings | gRPC client | Small (config) | No | Low | No | Pod list can be minutes old; every service must get it right |
+| Linkerd | Sidecar in every pod | None | Yes (2 per call) | Medium | Yes | Sidecar in every pod; stable builds are paid above 50 employees |
+| Istio + Envoy sidecars | Sidecar in every pod | None | Yes (2 per call) | High | Yes (most features) | Heaviest sidecar; Istio is complex to run |
+| Istio ambient | Shared L7 proxy (waypoint) | None | Yes (node + waypoint) | Medium–High | Yes (with waypoint) | gRPC is still pinned unless a waypoint is used |
+| Cilium / Dataplane V2 | Per-node Envoy (opt-in) | None | Yes (node Envoy) | High | Partial | Per connection by default |
+| GKE internal App LB | Google-managed proxy | Target address only | Yes (network hop) | Low | Partial | Extra hop and per-GB cost on every call |
+| CSM + Envoy sidecars | Sidecar in every pod | None | Yes (2 per call) | Low (managed) | Yes | Sidecar cost; GCP lock-in |
+| **CSM proxyless gRPC** | **gRPC client** | **Small** | **No** | **Low (managed)** | **Yes (subset)** | **gRPC only; fewer features than Envoy; GCP lock-in** |
+
+**My take:** the real question is not "which mesh" but "where should the per-request decision live". It can live in the client (no extra proxy, but it needs code changes) or in a proxy (no code changes, but extra resources and an extra step on every call). For a codebase that is all Go and all gRPC, putting it in the client is the better trade.
 
 ---
 
-## 5. Avoiding sidecars in Go: proxyless gRPC with xDS
+## 5. Recommendation for GCP
 
-### 5.1 How it works
-gRPC implements xDS natively ([gRFC A27](https://github.com/grpc/proposal/blob/master/A27-xds-global-load-balancing.md), routing in [A28](https://github.com/grpc/proposal/blob/master/A28-xds-traffic-splitting-and-routing.md), servers in [A36](https://github.com/grpc/proposal/blob/master/A36-xds-for-servers.md)). The library connects to the control plane, receives listeners, routes, clusters and endpoints (LDS/RDS/CDS/EDS), and applies them inside the process. The [xDS feature matrix](https://github.com/grpc/grpc/blob/master/doc/grpc_xds_features.md) lists support per language and version.
+**Decision:** Use **Cloud Service Mesh with proxyless gRPC** for service-to-service gRPC between our Go services. If non-gRPC services ever need mesh features, add them to the same mesh with CSM-managed Envoy sidecars.
 
-### 5.2 What it takes in Go ([`google.golang.org/grpc/xds`](https://pkg.go.dev/google.golang.org/grpc/xds))
-- **Client:** blank-import `google.golang.org/grpc/xds` to register the `xds` resolver and balancers, then dial `xds:///helloworld.grpc-mesh.svc.cluster.local:50051`.
-- **Server:** use `xds.NewGRPCServer(...)` in place of `grpc.NewServer(...)`. The server fetches its listener configuration (security and filters) from the control plane, and reports a **serving mode** (`SERVING` / `NOT_SERVING`) through `xds.ServingModeCallback`.
-- **Bootstrap:** the `GRPC_XDS_BOOTSTRAP` environment variable points to a JSON file with the control-plane URI (`trafficdirector.googleapis.com:443`), node identity and mesh ID. On GKE, Google's `td-grpc-bootstrap` generator creates it.
-- **Versions:** Google's [GKE guide](https://docs.cloud.google.com/service-mesh/docs/gateway/proxyless-grpc-mesh) (updated 15 Dec 2026) requires grpc-go **1.68.0 or newer**.
+**Why**
 
-### 5.3 Limitations to keep in mind ([CSM proxyless limitations](https://docs.cloud.google.com/service-mesh/docs/service-routing/limitations-proxyless))
-- Only **round robin** and **ring hash** load balancing are supported.
-- If a client sees an unsupported field, it **rejects the whole xDS update**. Upgrade the gRPC library before using new mesh features.
-- Some URL map and backend settings aren't supported (for example `timeout` → use `maxStreamDuration`; no `perTryTimeout`).
-- Configuration changes can take up to about a minute to reach clients.
-- The control plane is now a **startup dependency**: if xDS is unreachable at boot, clients can't resolve and servers don't start serving.
+1. **It fixes the root cause.** The control plane pushes the live list of pods to every gRPC client, and the client picks a pod for each request. There is no DNS caching and no waiting for a connection to break. Pods that fail health checks are removed centrally [10].
+2. **No sidecar.** There is no extra proxy in the request path, no proxy CPU and memory in every pod, and no sidecar start-up ordering or upgrade problems.
+3. **Google runs the control plane.** There is nothing for us to install, upgrade or scale, unlike Istio or Linkerd. GKE publishes the pod list to it automatically.
+4. **It fits a Go codebase.** The Go gRPC library supports it directly (the current GKE setup needs gRPC-Go 1.68 or later [11]). The change is small and the same in every service: one import, an `xds:///` target, and a bootstrap file.
+5. **Low cost.** About $0.50 per pod per month [12], on the GCP stack we already run.
+
+**What I gave up**
+
+- **Lock-in to Google's control plane.** The mitigation is that the protocol between the client and the control plane (xDS) is an open standard [17], so the same Go code also works with Istio's proxyless mode or a self-hosted control plane [15].
+- **Fewer features than Envoy.** gRPC supports a subset of what Envoy does [14], and CSM proxyless supports only **round robin** and **ring hash** balancing [18]. Unknown fields in the xDS configuration are ignored, but **an unsupported value in a field the client reads makes it reject the entire update** [18]. Every traffic policy we rely on has to be tested against the gRPC version we run, and the library has to be upgraded before a new mesh feature is turned on.
+- **A code change in every service,** plus a bootstrap file at pod start-up. The file is generated by an init container, or injected automatically when the namespace is labeled [11].
+- **Not latency-aware by default.** It rotates requests evenly and removes failing pods, but it does not steer away from slow pods the way Linkerd's latency-aware balancing does.
+- **No proxy-level metrics.** Request metrics have to come from the gRPC library's built-in OpenTelemetry support inside the app.
+- **gRPC only.** Plain HTTP services still need a sidecar or another solution.
+- **Smaller limits worth knowing.** Some routing settings are not supported (for example `timeout`, replaced by `maxStreamDuration`, and `perTryTimeout`), and configuration changes can take up to about a minute to reach clients [18].
+
+**When I would choose differently**
+
+- **A fix is needed this week, or there are only a few services:** Go client-side settings. This is also a sensible first step before adopting a mesh.
+- **Many languages, or code changes are not possible:** CSM with Envoy sidecars (same managed control plane), or Linkerd.
+- **Multi-cloud or on-prem is a hard requirement:** Istio or Linkerd, which run anywhere.
+
+**Why not the alternatives (on GCP)**
+
+- **Linkerd:** excellent balancing, but it brings a sidecar in every pod, a control plane we operate, and a paid license for stable builds above 50 employees, while GCP already offers a managed control plane.
+- **Istio, self-managed:** the most features, but the highest operational effort. CSM offers the same Istio APIs with a Google-managed control plane.
+- **Istio ambient / Cilium:** no sidecars, but gRPC balancing needs an extra shared L7 proxy that we would have to run and scale.
+- **GKE internal Application Load Balancer:** the simplest option, but it adds a network hop and a per-GB cost to every service-to-service call.
 
 ---
 
-## 6. How the Part 2 implementation reflects this analysis
+## 6. Avoiding sidecars in a Go service mesh
+
+There are three ways to avoid sidecars. Only the first gives mesh features with no proxy at all.
+
+**1. Proxyless gRPC (recommended).** The Go gRPC library talks to the mesh control plane directly over xDS and does the balancing itself [17][19]. Client side:
+
+```go
+import (
+    "google.golang.org/grpc"
+    "google.golang.org/grpc/credentials/insecure"
+    _ "google.golang.org/grpc/xds" // registers the xds:/// resolver and balancers
+)
+
+conn, err := grpc.NewClient(
+    "xds:///greeter-server.demo.svc.cluster.local:50051",
+    grpc.WithTransportCredentials(insecure.NewCredentials()),
+)
+```
+
+The library finds the control plane through a bootstrap file whose path is in the `GRPC_XDS_BOOTSTRAP` environment variable. On GKE, an init container generates it, or GKE injects it automatically [11]. Load balancing is a client-side feature. On the server, `xds.NewGRPCServer` [19][20] is what enables server-side features such as mTLS and authorization. It also reports whether the server has received its configuration from the control plane (its "serving mode"), and in Part 2 I use that to drive the pod's readiness. The same code works with CSM, with Istio's proxyless mode [15], or with a self-hosted control plane.
+
+**2. Client-side balancing without a mesh.** Not a mesh, but also no sidecar:
+
+```go
+// client: headless Service + round_robin
+conn, err := grpc.NewClient(
+    "dns:///greeter-server-headless.demo.svc.cluster.local:50051",
+    grpc.WithTransportCredentials(insecure.NewCredentials()),
+    grpc.WithDefaultServiceConfig(`{"loadBalancingConfig":[{"round_robin":{}}]}`),
+)
+
+// server: close connections every few minutes so clients look DNS up again
+srv := grpc.NewServer(grpc.KeepaliveParams(keepalive.ServerParameters{
+    MaxConnectionAge:      5 * time.Minute,
+    MaxConnectionAgeGrace: 30 * time.Second,
+}))
+```
+
+**3. Node-level proxies (Istio ambient, Cilium).** No sidecar and no code changes, but there is still a proxy in the path, and gRPC balancing needs a shared L7 proxy [7][8].
+
+**My take:** for a Go-only gRPC codebase, option 1 is the only one that removes the proxy entirely while keeping mesh features. Option 2 is a good stop-gap, and option 3 makes sense when code changes are not possible.
+
+---
+
+## 7. How Part 2 applies this
+
+Part 2 builds a small version of the recommended setup: a `helloworld` Service in the `grpc-mesh` namespace, backed by 3 `greeter-server` replicas, called by a `greeter-client` over `xds:///helloworld.grpc-mesh.svc.cluster.local:50051`. These are the main choices and why I made them.
 
 | Choice | Why |
 |---|---|
-| **CSM in Gateway API mode** (`HTTPRoute` whose parent is the `helloworld` Service in `grpc-mesh`) | This is Google's current, Kubernetes-native configuration path. It is GitOps-friendly (plain manifests in Argo CD) and avoids hand-built backend services and URL maps. The Service is used only for discovery; clients never resolve it through kube-dns. |
-| **`td-grpc-bootstrap` init container** instead of the automatic injector | The bootstrap is explicit, versioned in Git (pinned image `0.19.0`) and reviewable. It writes to an in-memory `emptyDir` with no mutating webhook, so pod startup doesn't depend on a Google-side injector, as Google's guide itself warns. |
-| **Namespace-scoped Workload Identity** granting `roles/trafficdirector.client` | Each workload's Kubernetes service account in `grpc-mesh` gets only the right to read xDS configuration. No node-wide service-account keys or broad roles. |
-| **Readiness tied to the xDS serving mode** | A pod reports ready only after its xDS listener is `SERVING`, checked through gRPC health on a plaintext admin port. The mesh never sends traffic to a pod that hasn't received its configuration. |
-| **Graceful drain + `MaxConnectionAge`** | On SIGTERM the server first flips its health to `NOT_SERVING` and keeps serving for a short drain delay (5s) while the mesh removes the endpoint. Then `GracefulStop` finishes in-flight RPCs, with a 20s hard-stop budget inside a 35s termination grace period. `MaxConnectionAge` (5 min) recycles connections periodically, which is defence in depth if xDS updates are delayed. A PodDisruptionBudget keeps at least 2 of 3 servers up during node maintenance. |
-| **3 replicas spread across nodes** | So per-request balancing across pods can be shown in the client logs, and so losing one node doesn't take down the service. |
+| **CSM in Gateway API mode:** an `HTTPRoute` whose parent is the `helloworld` Service | This is Google's current, Kubernetes-native way to configure the mesh on GKE [11]. It is plain YAML in Git, so Argo CD manages it like everything else, with no hand-built backend services or URL maps. The Service is used only for discovery; clients never resolve it through kube-dns. |
+| **Bootstrap file from the `td-grpc-bootstrap` init container**, not the automatic injector | The bootstrap step is explicit, pinned to a version (`0.19.0`) and reviewable in Git. It writes to an in-memory volume. Google's own guide notes that the automatic injector makes pod start-up depend on Google's infrastructure [11]. |
+| **Workload Identity, scoped to the namespace**, with `roles/trafficdirector.client` | Each workload's Kubernetes service account can read mesh configuration and nothing else. No service-account keys and no broad node-level permissions. |
+| **Readiness tied to the xDS serving mode** | A server pod reports Ready only after its xDS listener is serving, checked through gRPC health on a separate admin port (8080). Clients are never sent to a pod that has not received its configuration yet. The server binds `0.0.0.0:50051` (IPv4) because the xDS server asks the mesh for a listener named after its bound address, and Cloud Service Mesh serves `0.0.0.0:<port>`. |
+| **Graceful drain + `MaxConnectionAge`** | On SIGTERM the server first flips its health to `NOT_SERVING` and keeps serving for a 5s drain delay while the mesh removes the endpoint. Then `GracefulStop` finishes the RPCs in flight, with a 20s hard-stop budget inside a 35s termination grace period. This removes the deploy-time errors from issue 3. `MaxConnectionAge` (5 min) recycles connections periodically, as a safety net if an xDS update is delayed. A PodDisruptionBudget keeps at least 2 of 3 servers up during node maintenance. |
+| **3 replicas spread across nodes** | Enough to show per-request balancing in the client logs, and losing one node does not take the service down. |
 
 ---
 
-## 7. Risks and mitigations
+## 8. Risks and mitigations
 
 | Risk | Mitigation |
 |---|---|
-| Control plane or xDS unavailable | gRPC caches the last good configuration, so running clients keep working. Alert on xDS connection errors. Startup failures are visible through readiness. |
-| Version drift between gRPC library and mesh features | Pin and regularly upgrade grpc-go. Check the xDS feature matrix before enabling a new mesh feature. |
-| Lock-in to GCP | The data plane is open (xDS, gRPC). The same binaries can work with Istio proxyless or another xDS control plane. |
-| Round robin doesn't avoid slow pods | Use outlier detection where supported. Consider Linkerd or Envoy for latency-critical paths if this matters. |
-| Non-gRPC traffic not covered | Use CSM with Envoy or a GKE Gateway for those flows. |
+| The control plane is unreachable | Running clients keep using the last configuration they received. New pods cannot start serving until it is reachable, which readiness makes visible. Alert on xDS connection errors. |
+| An unsupported mesh setting is rejected by clients | Pin gRPC-Go, check the xDS feature list [14] before enabling a feature, and roll out mesh changes to a test namespace first. |
+| GCP lock-in | xDS is an open standard [17]; the same binaries work with Istio's proxyless mode or a self-hosted control plane [15]. |
+| Round robin does not avoid slow pods | Watch per-pod latency from the gRPC OpenTelemetry metrics. If this becomes a real problem on a critical path, use Linkerd or Envoy for that path. |
+| Non-gRPC traffic is not covered | Add CSM-managed Envoy sidecars, or a GKE Gateway at the edge, for those services. |
 
 ---
 
-## 8. References
+## 9. References
 
 **Problem and background**
-- Kubernetes blog, *gRPC Load Balancing on Kubernetes without Tears*: https://kubernetes.io/blog/2018/11/07/grpc-load-balancing-on-kubernetes-without-tears/
-- Jamf Engineering, *How three lines of configuration solved our gRPC scaling issues in Kubernetes*: https://medium.com/jamf-engineering/how-three-lines-of-configuration-solved-our-grpc-scaling-issues-in-kubernetes-ca1ff13f7f06
-- Datadog, *Lessons learned from running a large gRPC mesh*: https://datadoghq.com/blog/grpc-at-datadog
-- *Don't load balance gRPC or HTTP/2 using Kubernetes Service*: https://medium.com/@lapwingcloud/dont-load-balance-grpc-or-http2-using-kubernetes-service-ae71be026d7f
 
-**gRPC**
-- Service config: https://grpc.io/docs/guides/service-config/
-- Custom load balancing policies: https://grpc.io/docs/guides/custom-load-balancing
-- gRFC A9, server-side connection management (MaxConnectionAge): https://github.com/grpc/proposal/blob/master/A9-server-side-conn-mgt.md
-- gRFC A27, xDS-based global load balancing: https://github.com/grpc/proposal/blob/master/A27-xds-global-load-balancing.md
-- gRFC A28, xDS traffic splitting and routing: https://github.com/grpc/proposal/blob/master/A28-xds-traffic-splitting-and-routing.md
-- gRFC A36, xDS-enabled servers: https://github.com/grpc/proposal/blob/master/A36-xds-for-servers.md
-- gRPC xDS feature matrix: https://github.com/grpc/grpc/blob/master/doc/grpc_xds_features.md
-- grpc-go xds package: https://pkg.go.dev/google.golang.org/grpc/xds
+1. Kubernetes blog, *gRPC Load Balancing on Kubernetes without Tears* (2018). https://kubernetes.io/blog/2018/11/07/grpc-load-balancing-on-kubernetes-without-tears/ Why connection-level balancing breaks for HTTP/2 but works for HTTP/1.1.
+2. gRPC blog, *gRPC Load Balancing*. https://grpc.io/blog/loadbalancing/ The official overview of proxy vs. client-side balancing.
+3. gRPC-Go source docs, DNS resolver. https://pkg.go.dev/google.golang.org/grpc/internal/resolver/dns The 30-second minimum interval between DNS lookups.
+4. Datadog, *Lessons learned from running a large gRPC mesh at Datadog*. https://www.datadoghq.com/blog/grpc-at-datadog/ Headless Services + `round_robin` + `MAX_CONNECTION_AGE` in production.
 
-**Meshes and proxies**
-- Linkerd load balancing: https://linkerd.io/docs/reference/load-balancing/
-- Buoyant benchmark, June 2026 (**vendor-run**): https://www.buoyant.io/blog/benchmarking-grpc-load-balancing-on-kubernetes-linkerd-vs-istio-vs-cilium-under-a-slow-pod
-- Istio ambient data plane: https://istio.io/latest/docs/ambient/architecture/data-plane/
-- Istio, sidecar or ambient: https://istio.io/latest/docs/overview/dataplane-modes/
-- Istio proxyless gRPC: https://istio.io/latest/blog/2021/proxyless-grpc/
+**Solutions**
 
-**Google Cloud Service Mesh**
-- Proxyless gRPC overview: https://docs.cloud.google.com/service-mesh/docs/proxyless-overview
-- Set up a proxyless gRPC mesh on GKE (updated 15 Dec 2026): https://docs.cloud.google.com/service-mesh/docs/gateway/proxyless-grpc-mesh
-- Proxyless gRPC limitations: https://docs.cloud.google.com/service-mesh/docs/service-routing/limitations-proxyless
-- CSM GKE service mesh overview: https://cloud.google.com/service-mesh/docs/gke-gateway-overview
+5. Linkerd docs, *Load Balancing*. https://linkerd.io/2/features/load-balancing/ Per-request, latency-aware balancing with no configuration.
+6. Buoyant, *How Linkerd Licensing Actually Works* (June 2026). https://www.buoyant.io/articles/how-linkerd-licensing-actually-works-apache-2-0-edge-releases-and-what-bel-pays-for Stable builds through Buoyant Enterprise for Linkerd; free under 50 employees.
+7. Buoyant, *Benchmarking gRPC load balancing on Kubernetes: Linkerd vs Istio vs Cilium* (July 2026). https://buoyant.io/blog/benchmarking-grpc-load-balancing-on-kubernetes-linkerd-vs-istio-vs-cilium Connection pinning in practice, the ambient waypoint requirement and Cilium's defaults. *Buoyant makes Linkerd, so I use this source for how each option behaves, not to rank them.*
+8. Istio docs, *Ambient mode overview*. https://istio.io/latest/docs/ambient/overview/ A per-node L4 proxy plus an optional L7 proxy.
+9. Google Cloud blog, *Introducing Cloud Service Mesh* (2024). https://cloud.google.com/blog/products/networking/introducing-cloud-service-mesh Traffic Director and Anthos Service Mesh merged; proxyless gRPC support.
+10. Google Cloud docs, *Cloud Service Mesh with proxyless gRPC services overview*. https://docs.cloud.google.com/service-mesh/docs/proxyless-overview How proxyless gRPC clients get endpoints, balancing and health checks from CSM.
+11. Google Cloud docs, *Set up a proxyless gRPC service mesh on GKE* (updated 15 Dec 2026). https://docs.cloud.google.com/service-mesh/docs/gateway/proxyless-grpc-mesh The current setup, gRPC version requirements and automatic bootstrap injection.
+12. Google Cloud, *Cloud Service Mesh pricing*. https://cloud.google.com/service-mesh/pricing Per-client pricing, including proxyless gRPC instances.
+13. AWS blog, *Migrating from AWS App Mesh to Amazon ECS Service Connect*. https://aws.amazon.com/blogs/containers/migrating-from-aws-app-mesh-to-amazon-ecs-service-connect/ App Mesh discontinued on 30 September 2026.
+14. gRPC docs, *xDS Features in gRPC*. https://grpc.github.io/grpc/core/md_doc_grpc_xds_features.html Which mesh features each gRPC language supports.
+15. Istio blog, *gRPC Proxyless Service Mesh*. https://istio.io/latest/blog/2021/proxyless-grpc/ The same Go xDS code works with Istio as the control plane.
+
+**gRPC design proposals and API**
+
+16. gRFC A9, *Server-side Connection Management* (`MaxConnectionAge`). https://github.com/grpc/proposal/blob/master/A9-server-side-conn-mgt.md
+17. gRFC A27, *xDS-Based Global Load Balancing*. https://github.com/grpc/proposal/blob/master/A27-xds-global-load-balancing.md How a gRPC client becomes an xDS client.
+18. Google Cloud docs, *Proxyless gRPC limitations*. https://docs.cloud.google.com/service-mesh/docs/service-routing/limitations-proxyless Supported balancing policies, unsupported settings, and rejection of configuration with unsupported values.
+19. gRPC-Go, `xds` package. https://pkg.go.dev/google.golang.org/grpc/xds `xds.NewGRPCServer` and the serving-mode callback.
+20. gRFC A36, *xDS-Enabled Servers*. https://github.com/grpc/proposal/blob/master/A36-xds-for-servers.md How servers get their listener configuration and serving mode.
