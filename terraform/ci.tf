@@ -23,8 +23,11 @@ resource "google_iam_workload_identity_pool_provider" "github" {
     "attribute.ref"        = "assertion.ref"
   }
   # Exact subject: this repository, main branch, no environment. Forks, other
-  # branches and pull requests are rejected at the token exchange.
-  attribute_condition = "assertion.sub == 'repo:${var.github_owner}/${var.github_app_repo_name}:ref:refs/heads/main'"
+  # branches and pull requests are rejected at the token exchange. GitHub's
+  # immutable subject format embeds the numeric owner and repository IDs, so a
+  # renamed or re-created repository with the same name cannot match.
+  # checkov:skip=CKV_GCP_125: the check's parser predates the owner@id/repo@id subject format; the subject is matched exactly
+  attribute_condition = "assertion.sub == 'repo:${var.github_owner}@${var.github_owner_id}/${var.github_app_repo_name}@${var.github_app_repo_id}:ref:refs/heads/main'"
 
   oidc {
     issuer_uri = "https://token.actions.githubusercontent.com"

@@ -74,6 +74,18 @@ variable "github_owner" {
   default     = "liranZiv27"
 }
 
+variable "github_owner_id" {
+  description = "Numeric GitHub ID of the owner (part of GitHub's immutable OIDC subject)."
+  type        = string
+  default     = "21289999"
+}
+
+variable "github_app_repo_id" {
+  description = "Numeric GitHub ID of the app repository (part of GitHub's immutable OIDC subject)."
+  type        = string
+  default     = "1500412502"
+}
+
 variable "github_app_repo_name" {
   description = "App repository whose main-branch CI may push images, via Workload Identity Federation."
   type        = string
